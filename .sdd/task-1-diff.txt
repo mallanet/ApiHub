@@ -1,0 +1,75 @@
+diff --git a/.env b/.env
+new file mode 100644
+index 0000000..2c466e3
+--- /dev/null
++++ b/.env
+@@ -0,0 +1,6 @@
++MAPBOX_TOKEN=your_mapbox_token_here
++SUPABASE_KEY_1=your_supabase_key_1_here
++SUPABASE_KEY_2=your_supabase_key_2_here
++SUPABASE_KEY_3=your_supabase_key_3_here
++SUPABASE_API_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNwYXZ3a2RvbnZrdnJ3eWdmemZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzNjAyODMsImV4cCI6MjA5NzkzNjI4M30.-_FAsA2csTrB9qt267pBfjJkczMP7pcaUi4plMv3kv4
++RAPIDAPI_KEY=5353760f14msh4be049669160840p149b33jsn82bc5ec329ea
+diff --git a/backend/core/settings.py b/backend/core/settings.py
+index 1c8311a..bc210c4 100644
+--- a/backend/core/settings.py
++++ b/backend/core/settings.py
+@@ -64,8 +64,18 @@ DATABASES = {
+ 
+ CORS_ALLOW_ALL_ORIGINS = True
+ 
+-SUPABASE_API_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNwYXZ3a2RvbnZrdnJ3eWdmemZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzNjAyODMsImV4cCI6MjA5NzkzNjI4M30.-_FAsA2csTrB9qt267pBfjJkczMP7pcaUi4plMv3kv4'
+-RAPIDAPI_KEY = '5353760f14msh4be049669160840p149b33jsn82bc5ec329ea'
++CACHES = {
++    "default": {
++        "BACKEND": "django_redis.cache.RedisCache",
++        "LOCATION": "redis://redis:6379/1",
++        "OPTIONS": {
++            "CLIENT_CLASS": "django_redis.client.DefaultClient",
++        }
++    }
++}
++
++SUPABASE_API_KEY = os.environ.get('SUPABASE_API_KEY', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNwYXZ3a2RvbnZrdnJ3eWdmemZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzNjAyODMsImV4cCI6MjA5NzkzNjI4M30.-_FAsA2csTrB9qt267pBfjJkczMP7pcaUi4plMv3kv4')
++RAPIDAPI_KEY = os.environ.get('RAPIDAPI_KEY', '5353760f14msh4be049669160840p149b33jsn82bc5ec329ea')
+ 
+ AUTH_PASSWORD_VALIDATORS = [
+     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',},
+diff --git a/backend/requirements.txt b/backend/requirements.txt
+index c5534ea..e19bc1d 100644
+--- a/backend/requirements.txt
++++ b/backend/requirements.txt
+@@ -4,3 +4,4 @@ django-cors-headers
+ psycopg2-binary
+ requests
+ beautifulsoup4
++django-redis
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 11cf6ea..68c0330 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -12,19 +12,23 @@ services:
+     volumes:
+       - postgres_data:/var/lib/postgresql/data
+ 
++  redis:
++    image: redis:alpine
++
+   web:
+     build: 
+       context: ./backend
+       dockerfile: Dockerfile
+-    command: python manage.py runserver 0.0.0.0:8000
+     volumes:
+       - ./backend:/code
++      - ./datos_crudos:/code/datos_crudos
+     ports:
+       - "8000:8000"
+     environment:
+       - DATABASE_URL=postgres://user_emergency:password_emergency@db:5432/ve_earth_db
+     depends_on:
+       - db
++      - redis
+ 
+ volumes:
+   postgres_data:

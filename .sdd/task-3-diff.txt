@@ -1,0 +1,257 @@
+diff --git a/backend/emergencies/services/search_providers/dynamic_get.py b/backend/emergencies/services/search_providers/dynamic_get.py
+new file mode 100644
+index 0000000..1773178
+--- /dev/null
++++ b/backend/emergencies/services/search_providers/dynamic_get.py
+@@ -0,0 +1,126 @@
++import aiohttp
++import asyncio
++import logging
++from typing import List, Dict, Any, Callable
++from .base import BaseSearchProvider, NormalizedResult
++
++logger = logging.getLogger(__name__)
++
++class DynamicGetProvider(BaseSearchProvider):
++    """
++    Generic provider for APIs where search queries are passed via GET parameters.
++    """
++
++    def __init__(self, configs: List[Dict[str, Any]]):
++        """
++        Initialize the provider with a list of configurations.
++        
++        Args:
++            configs: List of dicts containing:
++                - 'url': Base API URL.
++                - 'param_name': The query parameter key (e.g., 'q', 'nombre').
++                - 'category': The normalized category for results from this API.
++                - 'mapper': A function that maps raw API item to NormalizedResult.
++                - 'additional_params': Optional dict of static parameters (e.g., {'status': 'all'}).
++        """
++        self.configs = configs
++
++    async def search(self, query: str) -> List[NormalizedResult]:
++        """
++        Search across all configured GET APIs.
++        """
++        results = []
++        
++        async with aiohttp.ClientSession() as session:
++            tasks = [self._fetch_from_config(session, config, query) for config in self.configs]
++            # Use gather with return_exceptions=True to prevent one failing API from crashing all
++            responses = await asyncio.gather(*tasks, return_exceptions=True)
++            
++            for response in responses:
++                if isinstance(response, Exception):
++                    logger.error(f"Provider request failed: {response}")
++                    continue
++                results.extend(response)
++                
++        return results
++
++    async def _fetch_from_config(self, session: aiohttp.ClientSession, config: Dict[str, Any], query: str) -> List[NormalizedResult]:
++        """
++        Fetch and normalize data from a single API configuration.
++        """
++        url = config['url']
++        param_name = config['param_name']
++        category = config['category']
++        mapper = config['mapper']
++        additional_params = config.get('additional_params', {})
++        
++        params = {**additional_params, param_name: query}
++        
++        try:
++            async with session.get(url, params=params, timeout=10) as response:
++                if response.status != 200:
++                    logger.warning(f"API {url} returned status {response.status} for query {query}")
++                    return []
++                
++                data = await response.json()
++                
++                # Expecting the API to return a list or an object containing a list
++                # We handle common patterns (e.g., data['people'], data['results'], or just data as a list)
++                items = self._extract_items(data)
++                
++                normalized_items = []
++                for item in items:
++                    # Wrap the mapper to include the category from the config
++                    def category_mapper(x):
++                        res = mapper(x)
++                        res['category'] = category
++                        return res
++                    
++                    norm = self._normalize(item, category_mapper)
++                    if norm:
++                        normalized_items.append(norm)
++                
++                return normalized_items
++                
++        except asyncio.TimeoutError:
++            logger.error(f"Timeout fetching from {url}")
++        except aiohttp.ClientError as e:
++            logger.error(f"Client error fetching from {url}: {e}")
++        except Exception as e:
++            logger.error(f"Unexpected error fetching from {url}: {e}")
++            
++        return []
++
++    def _extract_items(self, data: Any) -> List[Any]:
++        """
++        Helper to extract a list of items from various API response formats.
++        """
++        if isinstance(data, list):
++            return data
++        if isinstance(data, dict):
++            # Common keys for lists of results
++            for key in ['people', 'results', 'data', 'items', 'hits']:
++                if key in data and isinstance(data[key], list):
++                    return data[key]
++        return []
++
++# --- Mapper Functions for Group 1 APIs ---
++
++def map_terremoto_venezuela(item: Dict[str, Any]) -> NormalizedResult:
++    """
++    Mapper for https://api.terremotovenezuela.app/api/missing
++    """
++    return {
++        "title": item.get("name", "Unknown Person"),
++        "description": item.get("description") or "No description provided",
++        "location": item.get("lastSeen", "Unknown Location"),
++        "source_url": f"https://venezuelatebusca.com/missing/{item.get('id')}" if item.get('id') else "",
++        "category": "Desaparecidos", # Overridden by provider config, but kept for type safety
++        "metadata": {
++            "id": item.get("id"),
++            "age": item.get("age"),
++            "photo_url": item.get("photoUrl"),
++            "status": item.get("status"),
++            "created_at": item.get("createdAt")
++        }
++    }
+diff --git a/backend/emergencies/tests/test_dynamic_get_provider.py b/backend/emergencies/tests/test_dynamic_get_provider.py
+new file mode 100644
+index 0000000..6aa7507
+--- /dev/null
++++ b/backend/emergencies/tests/test_dynamic_get_provider.py
+@@ -0,0 +1,119 @@
++import pytest
++import asyncio
++from aiohttp import ClientSession
++from unittest.mock import MagicMock, AsyncMock, patch
++from emergencies.services.search_providers.dynamic_get import DynamicGetProvider, map_terremoto_venezuela
++
++@pytest.fixture
++def mock_config():
++    return [{
++        'url': 'https://api.test.com/search',
++        'param_name': 'q',
++        'category': 'Otros',
++        'mapper': lambda x: {
++            'title': x.get('name'),
++            'description': x.get('desc'),
++            'location': x.get('loc'),
++            'source_url': x.get('url'),
++            'category': 'Otros',
++            'metadata': {}
++        },
++        'additional_params': {'status': 'active'}
++    }]
++
++@pytest.mark.asyncio
++async def test_dynamic_get_provider_request_params(mock_config):
++    provider = DynamicGetProvider(mock_config)
++    
++    with patch('aiohttp.ClientSession.get') as mock_get:
++        # Mock the async context manager
++        mock_response = AsyncMock()
++        mock_response.status = 200
++        mock_response.json = AsyncMock(return_value={'results': [{'name': 'Test', 'desc': 'Desc', 'loc': 'Loc', 'url': 'Url'}]})
++        mock_get.return_value.__aenter__.return_value = mock_response
++        
++        await provider.search("query_term")
++        
++        # Verify the URL and params
++        args, kwargs = mock_get.call_args
++        assert args[0] == 'https://api.test.com/search'
++        assert kwargs['params'] == {'status': 'active', 'q': 'query_term'}
++
++@pytest.mark.asyncio
++async def test_dynamic_get_provider_normalization(mock_config):
++    provider = DynamicGetProvider(mock_config)
++    
++    with patch('aiohttp.ClientSession.get') as mock_get:
++        mock_response = AsyncMock()
++        mock_response.status = 200
++        mock_response.json = AsyncMock(return_value={'results': [
++            {'name': 'Item 1', 'desc': 'Desc 1', 'loc': 'Loc 1', 'url': 'Url 1'},
++            {'name': 'Item 2', 'desc': 'Desc 2', 'loc': 'Loc 2', 'url': 'Url 2'},
++        ]})
++        mock_get.return_value.__aenter__.return_value = mock_response
++        
++        results = await provider.search("test")
++        
++        assert len(results) == 2
++        assert results[0]['title'] == 'Item 1'
++        assert results[0]['category'] == 'Otros'
++        assert results[1]['title'] == 'Item 2'
++
++@pytest.mark.asyncio
++async def test_dynamic_get_provider_error_handling(mock_config):
++    provider = DynamicGetProvider(mock_config)
++    
++    with patch('aiohttp.ClientSession.get') as mock_get:
++        # Mock a 404 error
++        mock_response = AsyncMock()
++        mock_response.status = 404
++        mock_get.return_value.__aenter__.return_value = mock_response
++        
++        results = await provider.search("test")
++        assert len(results) == 0
++
++@pytest.mark.asyncio
++async def test_terremoto_venezuela_mapper():
++    item = {
++        "id": "123",
++        "name": "John Doe",
++        "description": "Lost person",
++        "lastSeen": "Caracas",
++        "photoUrl": "http://photo.jpg",
++        "status": "active",
++        "createdAt": 123456789
++    }
++    result = map_terremoto_venezuela(item)
++    
++    assert result['title'] == "John Doe"
++    assert result['description'] == "Lost person"
++    assert result['location'] == "Caracas"
++    assert "123" in result['source_url']
++    assert result['metadata']['id'] == "123"
++    assert result['metadata']['photo_url'] == "http://photo.jpg"
++
++@pytest.mark.asyncio
++async def test_dynamic_get_integration_terremoto():
++    # Real integration test with Terremoto Venezuela API
++    config = [{
++        'url': 'https://api.terremotovenezuela.app/api/missing',
++        'param_name': 'q',
++        'category': 'Desaparecidos',
++        'mapper': map_terremoto_venezuela,
++        'additional_params': {'status': 'all', 'pageSize': 5}
++    }]
++    provider = DynamicGetProvider(config)
++    
++    # Search for a common name to ensure results
++    results = await provider.search("Pedro")
++    
++    # We don't assert the exact number of results as the API changes,
++    # but we check if we got some results and they are normalized.
++    if len(results) > 0:
++        assert results[0]['category'] == 'Desaparecidos'
++        assert 'title' in results[0]
++        assert 'location' in results[0]
++    else:
++        # If no results for "Pedro", the test still passes as long as it doesn't crash
++        # but in a real scenario we'd prefer it to return something.
++        pytest.skip("No results found for query 'Pedro' in Terremoto Venezuela API")

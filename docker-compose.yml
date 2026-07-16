@@ -1,0 +1,40 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgis/postgis:15-3.3
+    environment:
+      POSTGRES_DB: ve_earth_db
+      POSTGRES_USER: user_emergency
+      POSTGRES_PASSWORD: password_emergency
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:alpine
+
+  web:
+    build: 
+      context: ./backend
+      dockerfile: Dockerfile
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
+    volumes:
+      - ./backend:/code
+      - ./datos_crudos:/code/datos_crudos
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgres://user_emergency:password_emergency@db:5432/ve_earth_db
+      - SKIP_SYNC=true
+    depends_on:
+      - db
+      - redis
+
+volumes:
+  postgres_data:

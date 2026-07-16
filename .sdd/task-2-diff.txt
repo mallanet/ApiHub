@@ -1,0 +1,119 @@
+diff --git a/backend/emergencies/services/search_providers/base.py b/backend/emergencies/services/search_providers/base.py
+new file mode 100644
+index 0000000..f02e728
+--- /dev/null
++++ b/backend/emergencies/services/search_providers/base.py
+@@ -0,0 +1,52 @@
++from abc import ABC, abstractmethod
++from typing import TypedDict, List, Dict, Any, Callable, Optional
++import logging
++
++logger = logging.getLogger(__name__)
++
++class NormalizedResult(TypedDict):
++    """
++    Common schema for search results across all providers.
++    """
++    title: str
++    description: str
++    location: str
++    source_url: str
++    category: str  # e.g., "Desaparecidos", "Centros de Acopio", "Hospitales", "Otros"
++    metadata: Dict[str, Any]
++
++class BaseSearchProvider(ABC):
++    """
++    Abstract base class for all search providers.
++    Each provider must implement the search method to fetch and normalize data.
++    """
++
++    @abstractmethod
++    async def search(self, query: str) -> List[NormalizedResult]:
++        """
++        Search for the given query and return a list of normalized results.
++
++        Args:
++            query (str): The search query.
++
++        Returns:
++            List[NormalizedResult]: A list of results following the NormalizedResult schema.
++        """
++        pass
++
++    def _normalize(self, raw_data: Any, mapping_func: Callable[[Any], NormalizedResult]) -> Optional[NormalizedResult]:
++        """
++        Helper method to normalize raw data using a provided mapping function.
++
++        Args:
++            raw_data (Any): The raw data from the provider.
++            mapping_func (Callable): A function that takes raw_data and returns a NormalizedResult.
++
++        Returns:
++            Optional[NormalizedResult]: The normalized result, or None if normalization fails.
++        """
++        try:
++            return mapping_func(raw_data)
++        except Exception as e:
++            logger.error(f"Normalization failed for provider {self.__class__.__name__}: {e}")
++            return None
+diff --git a/backend/emergencies/tests/test_search_providers.py b/backend/emergencies/tests/test_search_providers.py
+new file mode 100644
+index 0000000..2cdca2c
+--- /dev/null
++++ b/backend/emergencies/tests/test_search_providers.py
+@@ -0,0 +1,55 @@
++import pytest
++import asyncio
++from emergencies.services.search_providers.base import BaseSearchProvider, NormalizedResult
++
++class MockProvider(BaseSearchProvider):
++    async def search(self, query: str):
++        # Mock raw data
++        raw_data = [{"name": "Test Site", "desc": "Test Description", "loc": "Caracas", "url": "http://test.com", "cat": "Otros"}]
++        
++        def mapping(item):
++            return {
++                "title": item["name"],
++                "description": item["desc"],
++                "location": item["loc"],
++                "source_url": item["url"],
++                "category": item["cat"],
++                "metadata": {"raw_id": 123}
++            }
++        
++        results = []
++        for item in raw_data:
++            normalized = self._normalize(item, mapping)
++            if normalized:
++                results.append(normalized)
++        return results
++
++@pytest.mark.asyncio
++async def test_base_provider_normalization():
++    provider = MockProvider()
++    results = await provider.search("test")
++    
++    assert len(results) == 1
++    assert results[0]["title"] == "Test Site"
++    assert results[0]["category"] == "Otros"
++    assert results[0]["metadata"]["raw_id"] == 123
++
++@pytest.mark.asyncio
++async def test_normalization_failure():
++    class FailingProvider(BaseSearchProvider):
++        async def search(self, query: str):
++            raw_data = {"wrong": "format"}
++            def mapping(item):
++                return {
++                    "title": item["name"], # This will fail
++                    "description": item["desc"],
++                    "location": item["loc"],
++                    "source_url": item["url"],
++                    "category": item["cat"],
++                    "metadata": {}
++                }
++            return [self._normalize(raw_data, mapping)] if self._normalize(raw_data, mapping) else []
++
++    provider = FailingProvider()
++    results = await provider.search("test")
++    assert len(results) == 0
