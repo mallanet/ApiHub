@@ -12,9 +12,9 @@ class GatekeeperMiddleware:
         self.get_response = get_response
 
     def get_client_ip(self, request):
-        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            return x_forwarded_for.split(',')[0].strip()
+        #x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+        #if x_forwarded_for:
+        #    return x_forwarded_for.split(',')[0].strip()
         return request.META.get('REMOTE_ADDR')
 
     def __call__(self, request):
@@ -58,6 +58,4 @@ class GatekeeperMiddleware:
 
         except Exception as e:
             logger.error(f"Gatekeeper error: {e}")
-            if settings.GATEKEEPER_FAIL_OPEN:
-                return self.get_response(request)
             return HttpResponseForbidden("Security system error. Access denied.")

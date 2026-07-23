@@ -4,11 +4,11 @@ services:
   db:
     image: postgis/postgis:15-3.3
     environment:
-      POSTGRES_DB: ve_earth_db
-      POSTGRES_USER: user_emergency
-      POSTGRES_PASSWORD: password_emergency
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${USER_EMERGENCY}
+      POSTGRES_PASSWORD: ${PASSWORD_EMERGENCY}
     ports:
-      - "5432:5432"
+      - "${PORT}:${PORT}"
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
